@@ -139,6 +139,7 @@ class Slot(QFrame):
         self.progress.setFixedHeight(6)
         self.progress.hide()
         self.eject = QPushButton('제거')
+        self.eject.setObjectName('danger')
         self.eject.setToolTip('이 카드 안전하게 제거')
         self.eject.setEnabled(False)
         layout.addWidget(self.eject, 0, Qt.AlignmentFlag.AlignHCenter)
@@ -194,9 +195,12 @@ QLabel#state { font-weight: 500; color: #525252; }
 QPushButton { padding: 8px 16px; border: 1px solid #d3d5d6; border-radius: 4px; background: #fafafa; font-weight: 500; }
 QPushButton:hover { background: #eceeee; }
 QPushButton:focus, QComboBox:focus { border: 1px solid #62696d; }
-QPushButton#primary { background: #303639; border: 1px solid #303639; color: white; padding: 12px 28px; }
-QPushButton#primary:hover { background: #454d51; }
-QPushButton:disabled, QPushButton#primary:disabled { background: #eeeeef; color: #929698; border-color: #e2e3e4; }
+QPushButton#primary { background: #187348; border: 1px solid #187348; color: white; padding: 12px 28px; }
+QPushButton#primary:hover { background: #125c39; }
+QPushButton#danger { background: #b83d35; border: 1px solid #b83d35; color: white; }
+QPushButton#danger:hover { background: #9b302a; }
+QPushButton#primary:focus, QPushButton#danger:focus { border-color: #171717; }
+QPushButton:disabled, QPushButton#primary:disabled, QPushButton#danger:disabled { background: #eeeeef; color: #929698; border-color: #e2e3e4; }
 QComboBox { padding: 8px; background: #fafafa; border: 1px solid #dedfe0; border-radius: 4px; }
 QProgressBar { background: #e4e6e6; border: none; border-radius: 2px; }
 QProgressBar::chunk { background: #188c7b; border-radius: 2px; }
@@ -287,7 +291,9 @@ class Window(QMainWindow):
         self.status.setWordWrap(True)
         self.status.setObjectName('muted')
         footer.addWidget(self.status, 1)
-        self.stop = QPushButton('취소')
+        self.stop = QPushButton('중지')
+        self.stop.setObjectName('danger')
+        self.stop.setToolTip('진행 중인 전체 작업 중지')
         self.stop.setEnabled(False)
         self.stop.clicked.connect(self.cancel_work)
         footer.addWidget(self.stop)
@@ -655,7 +661,7 @@ class Window(QMainWindow):
 
     def cancel_work(self):
         self.cancel.set()
-        self.status.setText('취소 중')
+        self.status.setText('중지 중')
         self.controls()
 
     def closeEvent(self, event):
