@@ -226,6 +226,7 @@ class Window(QMainWindow):
         self.pending = 0
         self.active_paths = set()
         self.ejecting = set()
+        self.pending_eject = None
         self.ejected_ids = set()
         self.batch = None
         self.setWindowTitle('SD Flash' + (' — 데모' if demo else ''))
@@ -402,7 +403,7 @@ class Window(QMainWindow):
             s.check.setEnabled(not self.busy and not self.ejecting and bool(s.device and not s.ejected and not s.device.blocked))
             s.eject.setEnabled(bool(s.device and s.device.size and not s.device.blocked and not s.ejected
                                    and s.device.path not in self.active_paths and not self.ejecting
-                                   and not self.scanning and not self.closing
+                                   and not self.closing
                                    and (not self.busy or self.pending > 0) and (self.demo or elevated())))
 
     def scan(self):
@@ -417,8 +418,23 @@ class Window(QMainWindow):
         else:
             self.launch(lambda report: discover(), self.on_devices, self.scan_failed)
 
-    def scan_failed(self, message):
+    def finish_scan(self):
         self.scanning = False
+        if self.pending_eject is None:
+            return True
+        device = self.pending_eject
+        self.pending_eject = None
+        if self.closing:
+            self.ejecting.discard(device.path)
+        else:
+            # Finish the scan before opening the device. The eject worker
+            # revalidates the originally selected device before removing it.
+            self.launch_eject(device)
+        return False
+
+    def scan_failed(self, message):
+        if not self.finish_scan():
+            return
         self.devices = []
         for slot in self.slots:
             slot.combo.blockSignals(True)
@@ -430,7 +446,8 @@ class Window(QMainWindow):
         self.controls()
 
     def on_devices(self, devices):
-        self.scanning = False
+        if not self.finish_scan():
+            return
         self.devices = devices
         self.ejected_ids.intersection_update(d.identity for d in devices)
         assigned = {s.device.identity for s in self.slots if s.device and any(d.identity == s.device.identity for d in devices)}
@@ -630,6 +647,12 @@ class Window(QMainWindow):
         self.ejecting.add(device.path)
         slot.state.setText('제거 중')
         self.controls()
+        if self.scanning:
+            self.pending_eject = device
+        else:
+            self.launch_eject(device)
+
+    def launch_eject(self, device):
         self.launch(lambda report: None if self.demo else safely_eject(device),
                     lambda result: self.eject_done(device, None),
                     lambda message: self.eject_done(device, message))
@@ -696,6 +719,10 @@ def main():
     parser.add_argument('--screenshot', type=Path, help='Save a demo screenshot and exit')
     parser.add_argument('--elevated-child', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if sys.platform == 'win32':
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('JAEWOOK6488.SDFlash')
+
     app = QApplication(sys.argv[:1])
     app.setApplicationName('SD Flash')
     app.setDesktopFileName('sd-flash')
