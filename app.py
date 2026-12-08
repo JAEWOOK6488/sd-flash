@@ -10,12 +10,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal, QStandardPaths
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
+from PySide6.QtCore import Qt, QThread, QTimer, Signal, QStandardPaths, QProcess
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
                                QProgressBar, QVBoxLayout, QWidget)
 
+from privileges import elevation_command, restriction_reason
 from core import Cancelled, PreparedImage, flash_stream, prepare_image
 from devices import Device, discover, elevated, open_device, require_same, safely_eject
 
@@ -150,7 +151,7 @@ class Slot(QFrame):
         self.percent.setText('0%' if device and device.size else '—')
         self.state.setText(('카드 없음' if not device.size else ('사용 불가' if device.blocked else '준비')) if device else '연결 대기')
         if device:
-            self.detail.setText(f'{device.path}  ·  {capacity(device.size)}' if device.size else device.path)
+            self.detail.setText(device.blocked if device.blocked and device.size else (f'{device.path}  ·  {capacity(device.size)}' if device.size else device.path))
             self.detail.setToolTip(f'{device.model}\n{device.path}\n{device.serial or "시리얼 없음"}\n{device.blocked}')
         else:
             self.detail.setText('')
@@ -238,7 +239,9 @@ class Window(QMainWindow):
         self.refresh.clicked.connect(self.scan)
         header.addWidget(self.refresh)
         main.addLayout(header)
-        self.mode = QLabel('데모' if demo else ('' if elevated() else '관리자 권한 필요'))
+        self.mode = QPushButton('관리자로 실행') if not demo and not elevated() else QLabel('데모' if demo else '')
+        if isinstance(self.mode, QPushButton):
+            self.mode.clicked.connect(self.request_admin)
         self.mode.setObjectName('muted')
         self.mode.setToolTip('실제 장치에는 기록하지 않습니다' if demo else '실제 기록은 관리자 권한으로 실행하세요')
         header.insertWidget(1, self.mode)
@@ -294,6 +297,68 @@ class Window(QMainWindow):
         self.timer.start(5000)
         self.scan()
         self.controls()
+
+    def prompt_admin(self):
+        if self.demo or elevated():
+            return
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle('관리자 인증')
+        reason = restriction_reason()
+        dialog.setText('SD 카드 기록에는 관리자 인증이 필요합니다')
+        dialog.setInformativeText(reason or '관리자로 실행하면 운영체제 인증창에서 비밀번호를 입력합니다. 보기 전용에서는 기록할 수 없습니다.')
+        retry = dialog.addButton('관리자로 실행', QMessageBox.ButtonRole.AcceptRole)
+        retry.setEnabled(not bool(reason))
+        view = dialog.addButton('보기 전용', QMessageBox.ButtonRole.RejectRole)
+        quit_button = dialog.addButton('종료', QMessageBox.ButtonRole.DestructiveRole)
+        dialog.setDefaultButton(view if reason else retry)
+        dialog.exec()
+        if dialog.clickedButton() == retry:
+            self.request_admin()
+        elif dialog.clickedButton() == quit_button:
+            self.close()
+
+    def request_admin(self):
+        if self.busy or self.ejecting:
+            return
+        if getattr(self, 'auth_process', None) and self.auth_process.state() != QProcess.ProcessState.NotRunning:
+            return
+        try:
+            command = elevation_command()
+        except RuntimeError as exc:
+            QMessageBox.warning(self, '관리자 실행 불가', str(exc))
+            return
+        self.auth_process = QProcess(self)
+        self.auth_output = b''
+        self.auth_ready = False
+        self.auth_process.readyReadStandardOutput.connect(self.auth_started)
+        self.auth_process.finished.connect(self.auth_finished)
+        self.auth_process.errorOccurred.connect(lambda error: self.auth_failed(self.auth_process.errorString()))
+        self.mode.setEnabled(False)
+        self.status.setText('관리자 인증 대기')
+        self.auth_process.start(command[0], command[1:])
+
+    def auth_started(self):
+        self.auth_output += bytes(self.auth_process.readAllStandardOutput())
+        if b'SD_FLASH_ADMIN_READY' in self.auth_output and not self.auth_ready:
+            self.auth_ready = True
+            self.timer.stop()
+            self.hide()
+            if self.image:
+                self.image.cleanup()
+                self.image = None
+
+    def auth_failed(self, message):
+        if self.auth_ready:
+            return
+        self.mode.setEnabled(True)
+        self.status.setText('관리자 인증 실패 · 보기 전용')
+        QMessageBox.warning(self, '관리자 인증 실패', message or '인증이 취소되었거나 거부되었습니다.')
+
+    def auth_finished(self, code, status):
+        if self.auth_ready:
+            self.close()
+        else:
+            self.auth_failed(bytes(self.auth_process.readAllStandardError()).decode('utf-8', errors='replace').strip())
 
     def launch(self, fn, result, error, progress=None):
         worker = Worker(fn)
@@ -562,13 +627,20 @@ def main():
     parser = argparse.ArgumentParser(description='SD Flash')
     parser.add_argument('--demo', action='store_true', help='Use virtual devices; never write physical devices')
     parser.add_argument('--screenshot', type=Path, help='Save a demo screenshot and exit')
+    parser.add_argument('--elevated-child', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
     app = QApplication(sys.argv[:1])
     app.setApplicationName('SD Flash')
+    app.setDesktopFileName('sd-flash')
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parent / 'packaging' / 'sd-flash.svg')))
     app.setOrganizationName('SD Flash')
     app.setStyleSheet(STYLE)
     window = Window(demo=args.demo or bool(args.screenshot))
     window.show()
+    if args.elevated_child and elevated():
+        print('SD_FLASH_ADMIN_READY', flush=True)
+    elif not args.demo and not args.screenshot and not elevated():
+        QTimer.singleShot(0, window.prompt_admin)
     if args.screenshot:
         def capture():
             window.grab().save(str(args.screenshot))

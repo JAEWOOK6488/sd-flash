@@ -6,6 +6,7 @@ import ctypes
 import json
 import os
 import platform
+import re
 import stat
 import subprocess
 from dataclasses import dataclass
@@ -37,6 +38,34 @@ def descendants(node):
         yield from descendants(child)
 
 
+def card_only_policy(model: str, bus: str, removable: bool, native_sd: bool = False) -> str:
+    """Conservative allowlist; unknown USB bridges are never writable."""
+    label = (model or '').lower()
+    if re.search(r'ssd|nvme|sata|hdd|hard[ _-]?disk|solid[ _-]?state', label):
+        return 'SSD / HDD 보호 장치'
+    if native_sd or bus.lower() == 'sd' or (bus.lower() == 'mmc' and removable):
+        return ''
+    if bus.lower() != 'usb' or not removable:
+        return '고정 디스크 보호 장치'
+    if not re.search(r'reader|sd[ _-]?card|micro[ _-]?sd|mmc', label):
+        return 'SD 카드 리더기 여부 불명확 — 기록 차단'
+    return ''
+
+
+def windows_devices(data: list[dict]) -> list[Device]:
+    result = []
+    for row in data:
+        d = dict(row)
+        bus = d.pop('bus', '')
+        removable = d.pop('removable', False) is True
+        protection = card_only_policy(d.get('model', ''), bus, removable)
+        d['blocked'] = d.get('blocked') or protection
+        d['serial'] = (d.get('serial') or '').strip()
+        d['volumes'] = tuple(d.get('volumes') or [])
+        result.append(Device(**d))
+    return result
+
+
 def linux_devices(data: dict) -> list[Device]:
     result = []
     for disk in data.get('blockdevices', []):
@@ -46,7 +75,18 @@ def linux_devices(data: dict) -> list[Device]:
                 Path(disk['path']).name.startswith('mmcblk')):
             continue
         nodes = list(descendants(disk))
-        blocked = '카드가 삽입되지 않았거나 용량을 읽을 수 없습니다.' if not disk.get('size') else ''
+        native_sd = False
+        name = Path(disk['path']).name
+        if re.fullmatch(r'mmcblk[0-9]+', name):
+            try:
+                native_sd = (Path('/sys/class/block') / name / 'device/type').read_text().strip() == 'SD'
+            except OSError:
+                pass
+        blocked = card_only_policy(disk.get('model') or '', disk.get('tran') or '', disk.get('rm') is True or disk.get('rm') == 1, native_sd)
+        if name.startswith('mmcblk') and not native_sd:
+            blocked = '내장 MMC / 부트 영역 보호 장치'
+        if not disk.get('size'):
+            blocked = '카드가 삽입되지 않았거나 용량을 읽을 수 없습니다.'
         for node in nodes:
             if node.get('ro'):
                 blocked = '읽기 전용 장치'
@@ -74,14 +114,17 @@ def linux_devices(data: dict) -> list[Device]:
 WINDOWS_SCAN = r'''
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
+$hardware = @(Get-CimInstance Win32_DiskDrive)
 $items = @(Get-Disk | Where-Object { $_.BusType -in @('USB','SD','MMC') } | ForEach-Object {
   $d = $_
+  $hw = $hardware | Where-Object { $_.Index -eq $d.Number } | Select-Object -First 1
   $p = @(if ($d.Size -gt 0) { Get-Partition -DiskNumber $d.Number -ErrorAction Stop })
   $volumes = @($p | ForEach-Object { $_.AccessPaths } | Where-Object { $_ -match '^\\\\\?\\Volume\{' })
   [PSCustomObject]@{
     path = "\\.\PhysicalDrive$($d.Number)"; model = $d.FriendlyName
     size = [long]$d.Size; serial = $d.SerialNumber; identity = "$($d.UniqueId)|$($d.SerialNumber)|$($d.Size)"
     sector = $d.LogicalSectorSize; volumes = $volumes
+    bus = [string]$d.BusType; removable = [bool]($hw -and $hw.MediaType -eq 'Removable Media')
     blocked = $(if ($d.IsBoot -or $d.IsSystem -or ($p | Where-Object { $_.IsBoot -or $_.IsSystem })) {'시스템 디스크'}
       elseif ($d.Size -eq 0) {'카드가 삽입되지 않았거나 용량을 읽을 수 없습니다.'} elseif ($d.IsReadOnly) {'읽기 전용 장치'} elseif ($d.IsOffline) {'오프라인 장치'}
       elseif (-not $d.UniqueId) {'장치 고유 ID 없음'} else {''})
@@ -98,8 +141,7 @@ def discover() -> list[Device]:
         return linux_devices(data)
     if platform.system() == 'Windows':
         data = json.loads(run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', WINDOWS_SCAN]))
-        return [Device(**{**d, 'serial': (d.get('serial') or '').strip(),
-                           'volumes': tuple(d.get('volumes') or [])}) for d in data]
+        return windows_devices(data)
     raise RuntimeError('Windows와 Ubuntu만 지원합니다.')
 
 
