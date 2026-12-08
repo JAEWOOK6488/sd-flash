@@ -72,3 +72,35 @@ def test_eject_failure_does_not_report_safe():
     assert not slot.ejected
     assert slot.eject.isEnabled()
     window.close()
+
+
+def test_native_picker_cancel_restores_controls():
+    app = QApplication.instance() or QApplication([])
+    window = Window(demo=True)
+    window.choosing_image = True
+    window.centralWidget().setEnabled(False)
+    window.image_picked(1, None)
+    assert not window.choosing_image
+    assert window.centralWidget().isEnabled()
+    assert window.image is None
+    window.close()
+
+
+def test_native_picker_selection_remembers_folder(tmp_path, monkeypatch):
+    import json
+    app = QApplication.instance() or QApplication([])
+    window = Window(demo=True)
+    source = tmp_path / '선택한 이미지.img'
+    source.write_bytes(bytes(512))
+    class Picker:
+        def readAllStandardOutput(self):
+            return json.dumps({'path': str(source)}).encode('utf-8')
+    window.picker = Picker()
+    window.choosing_image = True
+    selected = []
+    monkeypatch.setattr(window, 'load_image', selected.append)
+    window.image_picked(0, None)
+    assert selected == [source]
+    assert window.last_image_directory == tmp_path
+    assert not window.choosing_image
+    window.close()

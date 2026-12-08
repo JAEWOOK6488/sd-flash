@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import sys
 import tempfile
 import threading
@@ -10,12 +11,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer, Signal, QStandardPaths, QProcess
+from PySide6.QtCore import Qt, QThread, QTimer, Signal, QStandardPaths, QProcess, QProcessEnvironment
 from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton,
                                QProgressBar, QVBoxLayout, QWidget)
 
+from file_picker import portal_launch
 from privileges import elevation_command, restriction_reason
 from core import Cancelled, PreparedImage, flash_stream, prepare_image
 from devices import Device, discover, elevated, open_device, require_same, safely_eject
@@ -213,6 +215,8 @@ class Window(QMainWindow):
         self.workers = set()
         self.busy = False
         self.scanning = False
+        self.choosing_image = False
+        self.last_image_directory = None
         self.closing = False
         self.cancel = threading.Event()
         self.pending = 0
@@ -454,9 +458,59 @@ class Window(QMainWindow):
         self.controls()
 
     def choose_image(self):
-        name, _ = QFileDialog.getOpenFileName(self, '이미지 선택', '', 'Disk images (*.img.zst *.img)')
-        if name:
-            self.load_image(Path(name))
+        if self.busy or self.ejecting or self.choosing_image:
+            return
+        if sys.platform != 'linux':
+            folder = str(self.last_image_directory or QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DownloadLocation))
+            name, _ = QFileDialog.getOpenFileName(self, '이미지 선택', folder, 'Disk images (*.img.zst *.img)')
+            if name:
+                self.last_image_directory = Path(name).parent
+                self.load_image(Path(name))
+            return
+        try:
+            command, env, home = portal_launch(int(self.winId()), self.last_image_directory)
+        except Exception as exc:
+            QMessageBox.warning(self, '파일 선택창 오류', str(exc))
+            return
+        self.choosing_image = True
+        self.centralWidget().setEnabled(False)
+        self.picker = QProcess(self)
+        environment = QProcessEnvironment()
+        for key, value in env.items():
+            environment.insert(key, value)
+        self.picker.setProcessEnvironment(environment)
+        self.picker.setWorkingDirectory(str(home))
+        self.picker.finished.connect(self.image_picked)
+        self.picker.errorOccurred.connect(lambda error: self.picker_failed(self.picker.errorString()))
+        self.picker.start(command[0], command[1:])
+
+    def picker_failed(self, message):
+        if not self.choosing_image:
+            return
+        self.choosing_image = False
+        self.centralWidget().setEnabled(True)
+        QMessageBox.warning(self, '파일 선택창 오류',
+                            'GNOME 파일 선택창을 열지 못했습니다. python3-gi와 xdg-desktop-portal-gnome 설치를 확인하세요.\n\n' + message)
+
+    def image_picked(self, code, status):
+        if not self.choosing_image:
+            return
+        if code not in (0, 1):
+            self.picker_failed(bytes(self.picker.readAllStandardError()).decode('utf-8', errors='replace').strip())
+            return
+        self.choosing_image = False
+        self.centralWidget().setEnabled(True)
+        if code == 0:
+            try:
+                name = json.loads(bytes(self.picker.readAllStandardOutput()))['path']
+                path = Path(name)
+                if not path.is_absolute() or not path.is_file():
+                    raise ValueError('선택한 파일을 읽을 수 없습니다.')
+            except (ValueError, KeyError, TypeError) as exc:
+                QMessageBox.warning(self, '이미지 선택 오류', str(exc))
+                return
+            self.last_image_directory = path.parent
+            self.load_image(path)
 
     def load_image(self, path):
         self.busy = True
@@ -498,7 +552,7 @@ class Window(QMainWindow):
 
     def start_flash(self):
         slots = [s for s in self.slots if s.device and not s.ejected and s.check.isChecked() and not s.device.blocked]
-        if self.busy or self.ejecting or self.scanning or not self.image or not slots:
+        if self.busy or self.choosing_image or self.ejecting or self.scanning or not self.image or not slots:
             return
         if len({s.device.path for s in slots}) != len(slots):
             QMessageBox.warning(self, '중복 장치', '한 장치를 여러 슬롯에 지정할 수 없습니다.')
@@ -605,6 +659,13 @@ class Window(QMainWindow):
         self.controls()
 
     def closeEvent(self, event):
+        if self.choosing_image:
+            self.choosing_image = False
+            self.picker.terminate()
+            if not self.picker.waitForFinished(1000):
+                self.picker.kill()
+                self.picker.waitForFinished(1000)
+            self.centralWidget().setEnabled(True)
         if self.workers:
             if not self.closing:
                 result = QMessageBox.question(self, '종료', '진행 중인 작업을 취소하고 종료하시겠습니까? 기록 중인 카드는 다시 기록해야 합니다.',

@@ -6,3 +6,4 @@ Exec=SD-Flash
 Icon=sd-flash
 Categories=Utility;System;
 Terminal=false
+StartupWMClass=SD Flash
