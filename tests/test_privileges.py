@@ -1,6 +1,9 @@
+import sys
 from unittest.mock import patch
 
 import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='Linux desktop integration')
 
 from privileges import elevation_command, restriction_reason
 

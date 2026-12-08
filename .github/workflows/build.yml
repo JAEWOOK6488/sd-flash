@@ -1,10 +1,12 @@
-name: Build AppImage
+name: Build Windows and Ubuntu
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  appimage:
+  ubuntu:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -12,11 +14,72 @@ jobs:
         with:
           python-version: '3.12'
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0 file desktop-file-utils zsync
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
       - run: ./build-appimage.sh
       - run: APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen dist/SD-Flash-x86_64.AppImage --screenshot build/smoke.png
       - uses: actions/upload-artifact@v4
         with:
-          name: SD-Flash-x86_64
+          name: ubuntu
+          path: dist/SD-Flash-x86_64.AppImage
+          if-no-files-found: error
+  windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt pytest
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: '1'
+      - run: ./build-windows.ps1
+      - name: Run packaged EXE
+        shell: pwsh
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          $output = Join-Path $PWD 'build\smoke.png'
+          $process = Start-Process -FilePath '.\dist\SD-Flash.exe' -ArgumentList "--screenshot `"$output`"" -PassThru
+          if (-not $process.WaitForExit(60000)) { $process.Kill(); throw 'EXE startup timed out' }
+          if ($process.ExitCode -ne 0) { throw "EXE exited with $($process.ExitCode)" }
+          if (-not (Test-Path $output)) { throw 'EXE did not render the UI' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
           path: |
-            dist/SD-Flash-x86_64.AppImage
-            dist/SHA256SUMS
+            dist/SD-Flash.exe
+            dist/SD-Flash-Windows.zip
+          if-no-files-found: error
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [ubuntu, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish both platforms together
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          cd artifacts
+          sha256sum SD-Flash.exe SD-Flash-Windows.zip SD-Flash-x86_64.AppImage > SHA256SUMS
+          cat > notes.md <<'NOTES'
+          Windows: **SD-Flash.exe**
+          Ubuntu 24.04 x64: **SD-Flash-x86_64.AppImage**
+
+          Windows와 Ubuntu에서 자동 테스트 및 패키지 실행을 확인했습니다.
+          실제 카드 기록·제거는 하드웨어 시험 전입니다.
+          NOTES
+          gh release create "$RELEASE_TAG" SD-Flash.exe SD-Flash-Windows.zip SD-Flash-x86_64.AppImage SHA256SUMS --verify-tag --prerelease --title "SD Flash $RELEASE_TAG" --notes-file notes.md

@@ -1,3 +1,4 @@
+import sys
 from dataclasses import replace
 from unittest.mock import patch
 
@@ -76,6 +77,7 @@ def test_eject_changed_device_never_runs_command():
         command.assert_not_called()
 
 
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux eject backend')
 @pytest.mark.parametrize('fails', [False, True])
 def test_linux_eject_sync_then_exclusive_eject(tmp_path, fails):
     import contextlib
@@ -134,7 +136,7 @@ def test_windows_ssd_policy(model, bus, removable):
 @pytest.mark.parametrize('kind', ['MMC', 'SD'])
 def test_native_sd_does_not_allow_emmc(kind):
     def sysfs_read(path, *args, **kwargs):
-        return kind if str(path).endswith('device/type') else '123'
+        return kind if path.parts[-2:] == ('device', 'type') else '123'
     with patch('pathlib.Path.read_text', sysfs_read):
         result = linux_devices({'blockdevices': [disk(path='/dev/mmcblk0', tran='', rm=False)]})
     assert bool(result[0].blocked) == (kind != 'SD')

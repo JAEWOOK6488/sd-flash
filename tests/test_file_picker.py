@@ -1,8 +1,11 @@
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+
+pytestmark = pytest.mark.skipif(sys.platform != 'linux', reason='Linux desktop integration')
 
 from file_picker import desktop_account, download_directory, portal_launch
 
