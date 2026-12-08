@@ -74,6 +74,42 @@ def test_eject_failure_does_not_report_safe():
     window.close()
 
 
+def test_eject_stays_available_while_a_scan_is_running(monkeypatch):
+    app = QApplication.instance() or QApplication([])
+    window = Window(demo=True)
+    slot = window.slots[0]
+    device = slot.device
+    window.demo = False
+    monkeypatch.setattr('app.elevated', lambda: True)
+    scan_started = threading.Event()
+    finish_scan = threading.Event()
+    ejected = []
+
+    def discover():
+        scan_started.set()
+        assert finish_scan.wait(10)
+        return []
+
+    monkeypatch.setattr('app.discover', discover)
+    monkeypatch.setattr('app.safely_eject', ejected.append)
+    window.scan()
+    try:
+        pump(app, scan_started.is_set)
+        assert slot.eject.isEnabled()
+        slot.eject.click()
+        assert slot.state.text() == '제거 중'
+        assert not slot.eject.isEnabled()
+        assert not ejected
+    finally:
+        finish_scan.set()
+        pump(app, lambda: not window.workers)
+        window.close()
+
+    assert ejected == [device]
+    assert slot.state.text() == '제거 가능'
+    assert not slot.eject.isEnabled()
+
+
 def test_native_picker_cancel_restores_controls():
     app = QApplication.instance() or QApplication([])
     window = Window(demo=True)
