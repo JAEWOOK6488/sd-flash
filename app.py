@@ -719,6 +719,10 @@ def main():
     parser.add_argument('--screenshot', type=Path, help='Save a demo screenshot and exit')
     parser.add_argument('--elevated-child', action='store_true', help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if sys.platform == 'win32':
+        import ctypes
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID('JAEWOOK6488.SDFlash')
+
     app = QApplication(sys.argv[:1])
     app.setApplicationName('SD Flash')
     app.setDesktopFileName('sd-flash')
