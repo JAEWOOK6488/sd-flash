@@ -1,0 +1,22 @@
+name: Build AppImage
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: sudo apt-get update && sudo apt-get install -y libegl1 libopengl0 libxcb-cursor0 libxkbcommon-x11-0 file desktop-file-utils zsync
+      - run: ./build-appimage.sh
+      - run: APPIMAGE_EXTRACT_AND_RUN=1 QT_QPA_PLATFORM=offscreen dist/SD-Flash-x86_64.AppImage --screenshot build/smoke.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SD-Flash-x86_64
+          path: |
+            dist/SD-Flash-x86_64.AppImage
+            dist/SHA256SUMS

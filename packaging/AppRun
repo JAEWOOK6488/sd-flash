@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+app_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+# Preview and automation never require elevation or access physical devices.
+for argument in "$@"; do
+    if [[ "$argument" == --demo || "$argument" == --screenshot ]]; then
+        exec "$app_dir/usr/bin/SD-Flash" "$@"
+    fi
+done
+if [[ "$EUID" != 0 ]]; then
+    if [[ -n "${APPIMAGE:-}" ]]; then
+        # Re-extract under root: a user's FUSE mount may not be accessible to root.
+        exec pkexec env DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
+            QT_QPA_PLATFORM=xcb APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE" "$@"
+    fi
+    exec "$app_dir/usr/bin/run-ubuntu.sh" "$@"
+fi
+exec "$app_dir/usr/bin/SD-Flash" "$@"

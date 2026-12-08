@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=SD Flash
+Comment=Write and verify SD card images
+Exec=SD-Flash
+Icon=sd-flash
+Categories=Utility;System;
+Terminal=false
