@@ -26,7 +26,7 @@ chmod +x SD-Flash-x86_64.AppImage
 ./SD-Flash-x86_64.AppImage
 ```
 
-실행 시 관리자 인증창이 표시됩니다. 카드 전체 기록·안전한 제거에 필요한 권한입니다. 데모는 `./SD-Flash-x86_64.AppImage --demo`로 실행하며 실제 장치를 변경하지 않습니다.
+실행 시 관리자 인증을 요청합니다. 인증 취소·권한 상승 제한·인증 도구 미설치 시에도 일반 권한 창이 열립니다. 실제 카드 기록·안전한 제거에는 관리자 권한이 필요합니다. 데모는 `./SD-Flash-x86_64.AppImage --demo`로 실행하며 실제 장치를 변경하지 않습니다.
 
 FUSE가 없는 환경은 `APPIMAGE_EXTRACT_AND_RUN=1 ./SD-Flash-x86_64.AppImage`로 실행할 수 있습니다. 그래픽 데스크톱, X11/XWayland, polkit 인증 에이전트, `eject`가 필요합니다. Ubuntu 22.04용은 해당 환경에서 다시 빌드해야 합니다. AppImage는 Windows에서 실행되지 않습니다.
 

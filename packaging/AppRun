@@ -1,18 +1,31 @@
 #!/usr/bin/env bash
 set -euo pipefail
 app_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
-# Preview and automation never require elevation or access physical devices.
+launch_gui() {
+    exec "$app_dir/usr/bin/SD-Flash" "$@"
+}
 for argument in "$@"; do
     if [[ "$argument" == --demo || "$argument" == --screenshot ]]; then
-        exec "$app_dir/usr/bin/SD-Flash" "$@"
+        launch_gui "$@"
     fi
 done
 if [[ "$EUID" != 0 ]]; then
-    if [[ -n "${APPIMAGE:-}" ]]; then
-        # Re-extract under root: a user's FUSE mount may not be accessible to root.
-        exec pkexec env DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
-            QT_QPA_PLATFORM=xcb APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE" "$@"
+    # Restricted launchers cannot elevate. Still open the usable read-only UI.
+    if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status; then
+        launch_gui "$@"
     fi
-    exec "$app_dir/usr/bin/run-ubuntu.sh" "$@"
+    if command -v pkexec >/dev/null 2>&1; then
+        if [[ -n "${APPIMAGE:-}" ]]; then
+            if pkexec env DISPLAY="${DISPLAY:-:0}" XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}" \
+                QT_QPA_PLATFORM=xcb APPIMAGE_EXTRACT_AND_RUN=1 "$APPIMAGE" "$@"; then
+                exit 0
+            fi
+        else
+            if "$app_dir/usr/bin/run-ubuntu.sh" "$@"; then
+                exit 0
+            fi
+        fi
+    fi
+    # Authentication cancelled, unavailable or denied: never disappear silently.
 fi
-exec "$app_dir/usr/bin/SD-Flash" "$@"
+launch_gui "$@"
