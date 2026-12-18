@@ -34,6 +34,20 @@ def test_removable_mount_allowed():
     assert devices[0].volumes == ('/dev/sdz1',)
 
 
+def test_discover_requests_partition_tree():
+    import json
+    from devices import discover
+
+    partition = {'path': '/dev/sdz1', 'type': 'part', 'mountpoints': ['/media/user/SD']}
+    with patch('devices.platform.system', return_value='Linux'), \
+         patch('devices.run', return_value=json.dumps({'blockdevices': [disk(children=[partition])]})) as command, \
+         patch('pathlib.Path.read_text', return_value='123'):
+        devices = discover()
+
+    assert '--tree' in command.call_args.args[0]
+    assert devices[0].volumes == ('/dev/sdz1',)
+
+
 def test_raid_blocked():
     assert scan(disk(children=[{'path': '/dev/md0', 'type': 'raid1'}]))[0].blocked
 

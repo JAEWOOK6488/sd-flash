@@ -136,7 +136,7 @@ ConvertTo-Json -InputObject $items -Depth 5 -Compress
 
 def discover() -> list[Device]:
     if platform.system() == 'Linux':
-        data = json.loads(run(['lsblk', '--json', '--bytes', '--paths', '-o',
+        data = json.loads(run(['lsblk', '--json', '--tree', '--bytes', '--paths', '-o',
                               'PATH,TYPE,SIZE,MODEL,SERIAL,TRAN,RM,RO,MOUNTPOINTS,MAJ:MIN,LOG-SEC']))
         return linux_devices(data)
     if platform.system() == 'Windows':
